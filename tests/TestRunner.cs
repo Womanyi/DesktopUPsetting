@@ -322,6 +322,150 @@ class TestRunner
         settings.IncludeServices = false;
     }
 
+    static void TestStealthRun(ItemKind kind, string hive, string view, string suffix)
+    {
+        Console.WriteLine("== TaskManagerHidden " + kind + " ==");
+        string name = tag + "-" + suffix;
+        OpResult r = Store.Add(new NewItemSpec { Name = name, Kind = kind, Executable = @"C:\Windows\System32\notepad.exe", Arguments = "--stealth-arg" });
+        Check(r.Success, "add item", r.Message);
+        StartupItem it = Find(kind, name);
+        Check(it != null && !it.TaskManagerHidden, "normal item before conversion");
+        if (it == null) return;
+        r = Store.HideFromTaskManager(it);
+        Check(r.Success, "convert to Task Manager hidden", r.Message);
+        if (r.Success)
+        {
+            StartupItem st = Find(kind, name);
+            Check(st != null && st.TaskManagerHidden && st.Enabled, "visible as TaskManagerHidden and still enabled");
+            Check(!RunValuePresent(hive, view, name), "original Run value removed (Task Manager startup list no longer enumerates it)");
+            Check(st != null && TaskManager.Exists(st.StealthTaskPath), "logon task created under Hidden folder", st == null ? "" : st.StealthTaskPath);
+            Check(st != null && st.StealthTaskPath.StartsWith("\\DesktopUPsetting\\Hidden\\"), "hidden task lives in own subfolder");
+            bool rawTaskRow = false;
+            foreach (StartupItem x in Active()) if (x.Kind == ItemKind.ScheduledTask && x.TaskPath == (st == null ? "" : st.StealthTaskPath)) rawTaskRow = true;
+            Check(!rawTaskRow, "hidden task not exposed as a normal scheduled task row");
+            OpResult g = Store.Disable(st); Check(!g.Success, "disable blocked while TaskManagerHidden");
+            g = Store.Edit(st, new NewItemSpec { Name = name, Executable = @"C:\Windows\System32\calc.exe" }); Check(!g.Success, "edit blocked while TaskManagerHidden");
+            string tp = st.StealthTaskPath;
+            r = Store.RestoreFromStealth(st);
+            Check(r.Success, "restore from stealth", r.Message);
+            StartupItem back = Find(kind, name);
+            Check(back != null && !back.TaskManagerHidden && back.Enabled, "item visible again and enabled");
+            Check(RunValuePresent(hive, view, name), "original Run value written back");
+            Check(!TaskManager.Exists(tp), "hidden logon task removed");
+            Check(Store.LoadStealth().Count == 0, "stealth record removed");
+            r = Store.HideFromTaskManager(back);
+            Check(r.Success, "convert again for undo test", r.Message);
+            LedgerRecord rec = LastRecord("任务管理器隐藏", name);
+            r = Store.Undo(rec == null ? "" : rec.Id);
+            Check(r.Success, "undo TaskManagerHidden", r.Message);
+            back = Find(kind, name);
+            Check(back != null && !back.TaskManagerHidden && back.Enabled && RunValuePresent(hive, view, name), "undo restored original Run item");
+            Check(Store.LoadStealth().Count == 0 && !TaskManager.Exists(tp), "undo removed hidden task and stealth record");
+        }
+        CleanupRun(hive, view, name, kind);
+    }
+
+    static void TestStealthFolder(ItemKind kind, string suffix)
+    {
+        Console.WriteLine("== TaskManagerHidden " + kind + " ==");
+        string name = tag + "-" + suffix;
+        string folder = kind == ItemKind.UserStartupFolder ? ShortcutManager.UserStartupFolder : ShortcutManager.CommonStartupFolder;
+        string lnk = Path.Combine(folder, name + ".lnk");
+        OpResult r = Store.Add(new NewItemSpec { Name = name, Kind = kind, Executable = @"C:\Windows\System32\notepad.exe", Arguments = "--lnk-arg", WorkingDirectory = @"C:\Windows", Description = "stealth folder test" });
+        Check(r.Success, "add folder shortcut", r.Message);
+        StartupItem it = Find(kind, name);
+        Check(it != null, "shortcut visible");
+        if (it != null)
+        {
+            r = Store.HideFromTaskManager(it);
+            Check(r.Success, "convert shortcut to Task Manager hidden", r.Message);
+            if (r.Success)
+            {
+                Check(!File.Exists(lnk), "shortcut removed from startup folder");
+                StartupItem st = Find(kind, name);
+                Check(st != null && st.TaskManagerHidden && st.Enabled, "listed as TaskManagerHidden shortcut");
+                string tp = st == null ? "" : st.StealthTaskPath;
+                Check(TaskManager.Exists(tp), "logon task exists for converted shortcut", tp);
+                try
+                {
+                    string xml = TaskManager.GetXml(tp);
+                    Check(xml.IndexOf("notepad.exe", StringComparison.OrdinalIgnoreCase) >= 0 && xml.IndexOf("--lnk-arg") >= 0 && xml.IndexOf("C:\\Windows") >= 0, "logon task preserves target, arguments and working directory");
+                }
+                catch (Exception ex) { Check(false, "read hidden task xml", ex.Message); }
+                r = Store.RestoreFromStealth(st);
+                Check(r.Success, "restore shortcut from stealth", r.Message);
+                Check(File.Exists(lnk) && Find(kind, name) != null, "shortcut restored to startup folder");
+                Check(!TaskManager.Exists(tp) && Store.LoadStealth().Count == 0, "hidden task removed after restore");
+            }
+        }
+        try { if (File.Exists(lnk)) File.Delete(lnk); } catch { }
+        string ah, asub;
+        if (Approved.Locate(kind, out ah, out asub)) Approved.DeleteValue(ah, asub, name + ".lnk");
+    }
+
+    static void TestStealthRejectsDisabled()
+    {
+        Console.WriteLine("== TaskManagerHidden guards ==");
+        string name = tag + "-Guard";
+        OpResult r = Store.Add(new NewItemSpec { Name = name, Kind = ItemKind.UserRun, Executable = @"C:\Windows\System32\notepad.exe" });
+        StartupItem it = Find(ItemKind.UserRun, name);
+        if (it != null)
+        {
+            Store.Disable(it);
+            it = Find(ItemKind.UserRun, name);
+            r = Store.HideFromTaskManager(it);
+            Check(!r.Success, "disabled item rejected for TaskManager hidden", r.Message);
+            Check(Store.LoadStealth().Count == 0 && RunValuePresent("HKCU", "64", name), "rejected conversion leaves item untouched");
+        }
+        CleanupRun("HKCU", "64", name, ItemKind.UserRun);
+
+        r = Store.Add(new NewItemSpec { Name = tag + "-GuardTask", Kind = ItemKind.ScheduledTask, Executable = @"C:\Windows\System32\notepad.exe", TaskMode = 0 });
+        StartupItem t = Find(ItemKind.ScheduledTask, tag + "-GuardTask");
+        if (t != null)
+        {
+            r = Store.HideFromTaskManager(t);
+            Check(!r.Success, "scheduled task rejected (already not listed in Task Manager)", r.Message);
+            try { TaskManager.Delete(t.TaskPath); } catch { }
+        }
+    }
+
+    static void TestStealthUninstallRestore()
+    {
+        Console.WriteLine("== TaskManagerHidden uninstall restore ==");
+        string nameR = tag + "-UninsRun";
+        string nameF = tag + "-UninsFolder";
+        string folder = ShortcutManager.UserStartupFolder;
+        string lnk = Path.Combine(folder, nameF + ".lnk");
+        OpResult r1 = Store.Add(new NewItemSpec { Name = nameR, Kind = ItemKind.UserRun, Executable = @"C:\Windows\System32\notepad.exe", Arguments = "--unins" });
+        OpResult r2 = Store.Add(new NewItemSpec { Name = nameF, Kind = ItemKind.UserStartupFolder, Executable = @"C:\Windows\System32\notepad.exe", Arguments = "--unins-folder" });
+        Check(r1.Success && r2.Success, "add two items for uninstall restore");
+        StartupItem itR = Find(ItemKind.UserRun, nameR);
+        StartupItem itF = Find(ItemKind.UserStartupFolder, nameF);
+        if (itR != null && itF != null)
+        {
+            OpResult s1 = Store.HideFromTaskManager(itR);
+            OpResult s2 = Store.HideFromTaskManager(itF);
+            Check(s1.Success && s2.Success, "convert both to TaskManagerHidden");
+            Check(!RunValuePresent("HKCU", "64", nameR) && !File.Exists(lnk) && Store.LoadStealth().Count == 2, "originals removed and two stealth records exist");
+            string tpR = "", tpF = "";
+            foreach (StartupItem x in Active())
+            {
+                if (x.TaskManagerHidden && x.Name == nameR) tpR = x.StealthTaskPath;
+                if (x.TaskManagerHidden && x.Name == nameF) tpF = x.StealthTaskPath;
+            }
+            string summary = Store.RestoreAllStealthForUninstall();
+            Check(summary.StartsWith("restored=2 failed=0"), "restore-all summary", summary);
+            Check(RunValuePresent("HKCU", "64", nameR) && File.Exists(lnk), "both originals restored by uninstall helper");
+            Check(!TaskManager.Exists(tpR) && !TaskManager.Exists(tpF), "both hidden logon tasks deleted");
+            Check(Store.LoadStealth().Count == 0, "stealth records cleared");
+            Check(Find(ItemKind.UserRun, nameR) != null && Find(ItemKind.UserStartupFolder, nameF) != null, "restored items visible in scan again");
+        }
+        CleanupRun("HKCU", "64", nameR, ItemKind.UserRun);
+        try { if (File.Exists(lnk)) File.Delete(lnk); } catch { }
+        string ah, asub;
+        if (Approved.Locate(ItemKind.UserStartupFolder, out ah, out asub)) Approved.DeleteValue(ah, asub, nameF + ".lnk");
+    }
+
     static int Main()
     {
         try { Console.OutputEncoding = Encoding.UTF8; } catch { }
@@ -354,6 +498,14 @@ class TestRunner
             TestFolderKind(ItemKind.UserStartupFolder, "FolderU");
             TestFolderKind(ItemKind.CommonStartupFolder, "FolderC");
             TestService();
+
+            TestStealthRun(ItemKind.UserRun, "HKCU", "64", "StealthRunU");
+            TestStealthRun(ItemKind.MachineRun, "HKLM", "64", "StealthRunM");
+            TestStealthRun(ItemKind.MachineRun32, "HKLM", "32", "StealthRunM32");
+            TestStealthFolder(ItemKind.UserStartupFolder, "StealthFolderU");
+            TestStealthFolder(ItemKind.CommonStartupFolder, "StealthFolderC");
+            TestStealthRejectsDisabled();
+            TestStealthUninstallRestore();
 
             Console.WriteLine();
             Console.WriteLine("RESULT: pass=" + pass + " fail=" + fail);
