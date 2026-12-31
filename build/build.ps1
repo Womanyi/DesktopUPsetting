@@ -10,7 +10,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$version = '1.0.0'
+$version = '1.1.0'
 $appName = 'DesktopUPsetting'
 $csc = 'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $sdkDir = 'D:\我的资料\deepseekWork\运行库和sdk'

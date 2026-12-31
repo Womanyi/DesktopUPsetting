@@ -1,6 +1,6 @@
 ; DesktopUPsetting 精简安装包脚本（Inno Setup 6）—— 仅主程序、开始菜单快捷方式与卸载器
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.1.0"
 #endif
 #define MyAppName "DesktopUPsetting"
 #define MyAppPublisher "ManYi (LuLu)"
@@ -48,6 +48,10 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingD
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "立即运行 DesktopUPsetting"; Flags: nowait postinstall skipifsilent
+
+[UninstallRun]
+; 卸载前把「任务管理器隐藏」的项还原回原启动位置并删除临时登录任务
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--uninstall-restore"; Flags: runhidden waituntilterminated; RunOnceId: "RestoreStealthStartupItems"
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{commonappdata}\DesktopUPsetting"
