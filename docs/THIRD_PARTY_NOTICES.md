@@ -11,6 +11,8 @@ DesktopUPsetting 主程序为原创 C# 实现，**不包含、不链接任何第
 | [richuff/StartupManager](https://github.com/richuff/StartupManager) | 32 位 / 64 位 Run 视图覆盖、与任务管理器 StartupApproved 状态对齐、隐藏即移出且可恢复的设计思路 | 遵守其仓库许可 |
 | [longhai-lanxin/windows-startup-manager](https://github.com/longhai-lanxin/windows-startup-manager) | 「先备份再删除、失败不破坏原状」的可审计流程思路 | 遵守其仓库许可 |
 | [Microsoft Learn · StartupApproved 相关讨论](https://learn.microsoft.com/) | Windows 原生启动项禁用标记（`StartupApproved\Run` / `Run32` / `StartupFolder`，首字节 02 启用 / 03 禁用）的格式说明 | 资料引用 |
+| [The Old New Thing · Why does Task Manager tell me that I have a Startup program named Program?](https://devblogs.microsoft.com/oldnewthing/20210223-00/?p=104896) | 说明任务管理器启动页只列出注册在 Startup 文件夹或 Run 键中的程序——「任务管理器隐藏」转换到登录计划任务的依据 | Microsoft DevBlogs 文章引用 |
+| [Microsoft Support · Configure startup applications in Windows](https://support.microsoft.com/en-gb/windows/change-which-apps-run-automatically-at-startup-in-windows-9115d841-735e-488d-e749-9ba301d441e6) | 任务管理器 / 设置启动应用列表与 Run、Startup 文件夹、Windows 启动任务的关系说明 | Microsoft 支持文档引用 |
 
 ## 构建期工具（不随程序分发）
 

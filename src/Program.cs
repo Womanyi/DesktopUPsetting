@@ -12,6 +12,22 @@ namespace DesktopUPsetting
         [STAThread]
         static void Main(string[] args)
         {
+            // Invoked by the Inno Setup uninstaller before files / data are removed:
+            // put every Task-Manager-hidden item back to its original startup location and delete its hidden logon task.
+            if (args != null && Array.IndexOf(args, "--uninstall-restore") >= 0)
+            {
+                try
+                {
+                    string summary = Store.RestoreAllStealthForUninstall();
+                    Logger.Info("Uninstall restore: " + summary);
+                }
+                catch (Exception ex)
+                {
+                    try { Logger.Error("Uninstall restore failed: " + ex); } catch { }
+                }
+                return;
+            }
+
             bool createdNew;
             using (Mutex mutex = new Mutex(true, "Global\\DesktopUPsetting_SingleInstance", out createdNew))
             {

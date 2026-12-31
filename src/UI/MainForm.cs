@@ -26,7 +26,7 @@ namespace DesktopUPsetting.UI
         private Panel _searchBox;
         private TextBox _txtSearch;
         private Label _searchPlaceholder;
-        private StarButton _btnAdd, _btnHide, _btnRestore, _btnDisable, _btnEnable, _btnEdit, _btnDelete, _btnUndo, _btnData, _btnRefresh;
+        private StarButton _btnAdd, _btnHide, _btnTmHide, _btnRestore, _btnDisable, _btnEnable, _btnEdit, _btnDelete, _btnUndo, _btnData, _btnRefresh;
         private StarToggle _tglTouch, _tglAllTasks, _tglServices;
         private Label _lblCount;
         private Panel _itemsPanel, _listCard, _ledgerPanel, _ledgerCard, _logsPanel, _logCard;
@@ -291,6 +291,7 @@ namespace DesktopUPsetting.UI
         {
             _btnAdd = MakeButton("+ 添加启动项", ButtonStyle.Primary, BtnAdd_Click);
             _btnHide = MakeButton("隐藏", ButtonStyle.Secondary, BtnHide_Click);
+            _btnTmHide = MakeButton("任务管理器隐藏", ButtonStyle.Secondary, BtnTmHide_Click);
             _btnRestore = MakeButton("恢复", ButtonStyle.Primary, BtnRestore_Click);
             _btnDisable = MakeButton("禁用", ButtonStyle.Secondary, BtnDisable_Click);
             _btnEnable = MakeButton("启用", ButtonStyle.Secondary, BtnEnable_Click);
@@ -545,7 +546,7 @@ namespace DesktopUPsetting.UI
             int h = Theme.S(_settings.TouchMode ? 42 : 36);
             int y = (_toolbar.Height - h) / 2;
             int gap = Theme.S(8);
-            StarButton[] order = new StarButton[] { _btnAdd, _btnHide, _btnRestore, _btnDisable, _btnEnable, _btnEdit, _btnDelete, _btnUndo, _btnData, _btnRefresh };
+            StarButton[] order = new StarButton[] { _btnAdd, _btnHide, _btnTmHide, _btnRestore, _btnDisable, _btnEnable, _btnEdit, _btnDelete, _btnUndo, _btnData, _btnRefresh };
             foreach (StarButton b in order)
             {
                 if (b == null || !b.Visible) continue;
@@ -588,7 +589,7 @@ namespace DesktopUPsetting.UI
             _emptyLabel.Bounds = new Rectangle(Theme.S(24), Theme.S(64), listW - Theme.S(48), Theme.S(70));
 
             int avail = Math.Max(Theme.S(200), listW - 4);
-            int wState = Theme.S(86), wKind = Theme.S(116);
+            int wState = Theme.S(112), wKind = Theme.S(116);
             int wName = (int)(avail * 0.31), wLoc = (int)(avail * 0.19);
             int wCmd = avail - wName - wState - wKind - wLoc - Theme.S(4);
             if (wCmd < Theme.S(110))
@@ -610,7 +611,7 @@ namespace DesktopUPsetting.UI
         {
             if (_ledgerList == null || _ledgerCard == null) return;
             int avail = Math.Max(Theme.S(300), _ledgerCard.Width - 4);
-            int wTime = Theme.S(148), wAct = Theme.S(84), wItem = Theme.S(176), wKind = Theme.S(136), wStatus = Theme.S(72);
+            int wTime = Theme.S(148), wAct = Theme.S(124), wItem = Theme.S(176), wKind = Theme.S(136), wStatus = Theme.S(72);
             int wDetail = avail - wTime - wAct - wItem - wKind - wStatus;
             if (wDetail < Theme.S(100)) { wItem = Theme.S(110); wKind = Theme.S(100); wDetail = Math.Max(Theme.S(40), avail - wTime - wAct - wItem - wKind - wStatus); }
             if (_ledgerList.Columns.Count >= 6)
@@ -817,9 +818,12 @@ namespace DesktopUPsetting.UI
             bool activeView = itemsView && !hiddenView;
             bool ledgerView = _view == "ledger";
             bool hasSel = _selected != null;
+            bool stealthSel = hasSel && _selected.TaskManagerHidden;
+            bool tmKind = hasSel && (_selected.Kind == ItemKind.UserRun || _selected.Kind == ItemKind.MachineRun || _selected.Kind == ItemKind.MachineRun32 || _selected.Kind == ItemKind.UserStartupFolder || _selected.Kind == ItemKind.CommonStartupFolder);
 
             _btnAdd.Visible = activeView;
             _btnHide.Visible = activeView;
+            _btnTmHide.Visible = activeView;
             _btnRestore.Visible = hiddenView;
             _btnDisable.Visible = activeView;
             _btnEnable.Visible = activeView;
@@ -830,12 +834,14 @@ namespace DesktopUPsetting.UI
             _btnRefresh.Visible = true;
 
             _btnAdd.Enabled = activeView;
-            _btnHide.Enabled = activeView && hasSel;
+            _btnHide.Enabled = activeView && hasSel && !stealthSel;
+            _btnTmHide.Text = stealthSel ? "取消任务管理器隐藏" : "任务管理器隐藏";
+            _btnTmHide.Enabled = activeView && hasSel && (stealthSel || (tmKind && _selected.Enabled));
             _btnRestore.Enabled = hiddenView && hasSel;
-            _btnDisable.Enabled = activeView && hasSel && _selected.Enabled;
-            _btnEnable.Enabled = activeView && hasSel && !_selected.Enabled;
-            _btnEdit.Enabled = activeView && hasSel;
-            _btnDelete.Enabled = activeView && hasSel;
+            _btnDisable.Enabled = activeView && hasSel && !stealthSel && _selected.Enabled;
+            _btnEnable.Enabled = activeView && hasSel && !stealthSel && !_selected.Enabled;
+            _btnEdit.Enabled = activeView && hasSel && !stealthSel;
+            _btnDelete.Enabled = activeView && hasSel && !stealthSel;
 
             if (ledgerView)
             {
@@ -877,9 +883,13 @@ namespace DesktopUPsetting.UI
             if (_toastActive) return;
             if (_view == "all" || _view == "disabled" || _view == "hidden")
             {
-                int enabled = 0, disabled = 0;
-                foreach (StartupItem it in _allItems) { if (it.Enabled) enabled++; else disabled++; }
-                string txt = "共 " + _allItems.Count + " 个启动项（启用 " + enabled + " · 禁用 " + disabled + "）  ·  已隐藏 " + _hiddenItems.Count + " 项";
+                int enabled = 0, disabled = 0, tmHidden = 0;
+                foreach (StartupItem it in _allItems)
+                {
+                    if (it.Enabled) enabled++; else disabled++;
+                    if (it.TaskManagerHidden) tmHidden++;
+                }
+                string txt = "共 " + _allItems.Count + " 个启动项（启用 " + enabled + " · 禁用 " + disabled + "）  ·  已隐藏 " + _hiddenItems.Count + " 项  ·  任务管理器隐藏 " + tmHidden + " 项";
                 if (_view == "disabled") txt = "已禁用 " + disabled + " 项";
                 else if (_view == "hidden") txt = "已隐藏 " + _hiddenItems.Count + " 项（备份完整保留，可随时恢复）";
                 SetStatus(txt, Theme.Sub);
@@ -948,6 +958,47 @@ namespace DesktopUPsetting.UI
             try { r = Store.Hide(it); }
             finally { this.Cursor = Cursors.Default; }
             AfterOperation(r);
+        }
+
+        private void BtnTmHide_Click(object sender, EventArgs e)
+        {
+            StartupItem it = _selected;
+            if (it == null || it.Hidden) return;
+            if (it.TaskManagerHidden)
+            {
+                string msg = "将取消任务管理器隐藏并恢复原启动项：\r\n\r\n名称：" + it.Name + "\r\n原类型：" + it.KindLabel + "\r\n原位置：" + (string.IsNullOrEmpty(it.ExtraInfo) ? it.Location : it.ExtraInfo) + "\r\n\r\n将删除用于隐藏的登录计划任务，并把原始注册表值 / 快捷方式写回原位置。恢复后它会重新出现在任务管理器的启动页中，并保持原有的启用状态。";
+                using (ConfirmDialog cd = new ConfirmDialog("取消任务管理器隐藏", msg, "恢复显示", false))
+                {
+                    if (cd.ShowDialog(this) != DialogResult.OK) return;
+                }
+                this.Cursor = Cursors.WaitCursor;
+                OpResult r;
+                try { r = Store.RestoreFromStealth(it); }
+                finally { this.Cursor = Cursors.Default; }
+                AfterOperation(r);
+                return;
+            }
+            if (!it.Enabled)
+            {
+                using (MessageDialog d = new MessageDialog("提示", "该项当前处于禁用状态。任务管理器隐藏不会把它变成不启动——转换后会以登录计划任务的方式在登录时运行，因此请先启用该项再转换。", "知道了")) d.ShowDialog(this);
+                return;
+            }
+            bool canConvert = it.Kind == ItemKind.UserRun || it.Kind == ItemKind.MachineRun || it.Kind == ItemKind.MachineRun32 || it.Kind == ItemKind.UserStartupFolder || it.Kind == ItemKind.CommonStartupFolder;
+            if (!canConvert)
+            {
+                using (MessageDialog d = new MessageDialog("提示", "计划任务与 Windows 服务本身就不会出现在任务管理器的启动页中，无需转换。\r\n\r\n「任务管理器隐藏」适用于注册表 Run 项与启动文件夹快捷方式。", "知道了")) d.ShowDialog(this);
+                return;
+            }
+            string m2 = "将把该项转换为「任务管理器隐藏」：\r\n\r\n名称：" + it.Name + "\r\n类型：" + it.KindLabel + "\r\n位置：" + it.Location + "\r\n\r\n转换后会创建一个当前用户的登录计划任务来启动同一程序：它仍会在登录后自动启动，但不再出现在任务管理器 / 设置的「启动应用」列表中（任务计划程序中可见）。\r\n\r\n原始启动项会先完整备份；之后选中带「任务管理器隐藏」标记的项点击「取消任务管理器隐藏」即可原样恢复，也可以在「操作记录」撤销。";
+            using (ConfirmDialog cd = new ConfirmDialog("任务管理器隐藏", m2, "转换隐藏", false))
+            {
+                if (cd.ShowDialog(this) != DialogResult.OK) return;
+            }
+            this.Cursor = Cursors.WaitCursor;
+            OpResult res;
+            try { res = Store.HideFromTaskManager(it); }
+            finally { this.Cursor = Cursors.Default; }
+            AfterOperation(res);
         }
 
         private void BtnRestore_Click(object sender, EventArgs e)

@@ -138,6 +138,67 @@ namespace DesktopUPsetting.Core
             File.WriteAllText(AppPaths.HiddenFile, Json.Serialize(list), new UTF8Encoding(false));
         }
 
+        // ------------------------------------------------------------------ stealth records (Task Manager hidden)
+        public static List<StealthRecord> LoadStealth()
+        {
+            try
+            {
+                if (File.Exists(AppPaths.StealthFile))
+                {
+                    List<StealthRecord> l = Json.Deserialize<List<StealthRecord>>(File.ReadAllText(AppPaths.StealthFile, Encoding.UTF8));
+                    if (l != null) return l;
+                }
+            }
+            catch { }
+            return new List<StealthRecord>();
+        }
+
+        private static void SaveStealthList(List<StealthRecord> list)
+        {
+            AppPaths.EnsureDirs();
+            File.WriteAllText(AppPaths.StealthFile, Json.Serialize(list), new UTF8Encoding(false));
+        }
+
+        private static StartupItem BuildStealthItem(StealthRecord sr)
+        {
+            ItemBackup b = BackupManager.Load(sr.BackupId);
+            StartupItem it = new StartupItem();
+            it.TaskManagerHidden = true;
+            it.Hidden = false;
+            it.Id = sr.ItemId;
+            it.Name = sr.Name;
+            it.Kind = (ItemKind)int.Parse(sr.Kind);
+            it.Location = "登录计划任务 " + sr.TaskPath + "（原位置：" + sr.Location + "）";
+            it.ExtraInfo = sr.Location;
+            it.TaskPath = sr.TaskPath;
+            it.StealthTaskPath = sr.TaskPath;
+            it.BackupId = sr.BackupId;
+            it.User = Environment.UserName;
+            string cmd = "";
+            if (b != null)
+            {
+                cmd = b.CommandLine ?? "";
+                it.Description = b.Description ?? "";
+                it.WorkingDirectory = b.WorkingDirectory ?? "";
+                it.FilePath = b.FilePath ?? "";
+                it.ValueName = b.ValueName ?? "";
+                it.Hive = b.Hive ?? "";
+                it.SubKey = b.SubKey ?? "";
+                it.RegistryView = b.RegistryView ?? "64";
+            }
+            it.CommandLine = cmd;
+            string exe, args;
+            CommandLineUtil.Split(cmd, out exe, out args);
+            it.Executable = CommandLineUtil.NormalizeExePath(exe);
+            it.Arguments = args;
+            it.Enabled = TaskManager.Exists(sr.TaskPath);
+            it.StateDetail = it.Enabled
+                ? "任务管理器隐藏 · 已转换为登录计划任务，仍会随登录自动启动（不在任务管理器 / 设置启动应用列表中显示）"
+                : "任务管理器隐藏 · 隐藏任务已被外部移除，不再自启动（可点击「取消任务管理器隐藏」恢复原启动项）";
+            Scanner.FillExecutableInfo(it);
+            return it;
+        }
+
         // ------------------------------------------------------------------ listing
         public static List<StartupItem> GetActiveItems(AppSettings settings, out List<string> errors)
         {
@@ -145,6 +206,17 @@ namespace DesktopUPsetting.Core
             HashSet<string> hiddenIds = new HashSet<string>();
             foreach (HiddenRecord h in LoadHidden()) hiddenIds.Add(h.ItemId);
             if (hiddenIds.Count > 0) items.RemoveAll(delegate(StartupItem it) { return hiddenIds.Contains(it.Id); });
+
+            // Items converted to "Task Manager hidden" live as logon tasks under \DesktopUPsetting\Hidden;
+            // hide the raw task rows and present them as their original startup kind with a special state.
+            List<StealthRecord> stealth = LoadStealth();
+            if (stealth.Count > 0)
+            {
+                HashSet<string> stealthTaskIds = new HashSet<string>();
+                foreach (StealthRecord sr in stealth) stealthTaskIds.Add("task|" + sr.TaskPath);
+                items.RemoveAll(delegate(StartupItem it) { return stealthTaskIds.Contains(it.Id); });
+                foreach (StealthRecord sr in stealth) items.Add(BuildStealthItem(sr));
+            }
             items.Sort(CompareDefault);
             return items;
         }
@@ -223,6 +295,7 @@ namespace DesktopUPsetting.Core
             {
                 try
                 {
+                    if (item != null && item.TaskManagerHidden) return OpResult.Fail("该项处于任务管理器隐藏状态，请先点击「取消任务管理器隐藏」恢复后再操作。");
                     AppPaths.EnsureDirs();
                     ItemBackup b = BackupManager.Capture(item, "\u9690\u85CF\u524D\u5907\u4EFD");
                     string detail = RemoveEntry(item);
@@ -405,6 +478,194 @@ namespace DesktopUPsetting.Core
             }
         }
 
+        // ------------------------------------------------------------------ Task Manager hidden (stealth) conversion
+        /// <summary>
+        /// Converts an enabled Run / startup-folder item into a per-user logon scheduled task under
+        /// \DesktopUPsetting\Hidden. The program still starts at sign-in, but Task Manager (and Settings > Apps >
+        /// Startup, which share the same Run + Startup folder enumeration) no longer lists it. Fully reversible.
+        /// </summary>
+        public static OpResult HideFromTaskManager(StartupItem item)
+        {
+            lock (Sync)
+            {
+                try
+                {
+                    if (item == null) return OpResult.Fail("未选择启动项");
+                    if (item.TaskManagerHidden) return OpResult.Fail("该项已经是任务管理器隐藏状态");
+                    if (item.Hidden) return OpResult.Fail("该项已彻底隐藏，不参与任务管理器隐藏转换");
+                    if (!item.Enabled) return OpResult.Fail("该项当前处于禁用状态。任务管理器隐藏不会改变它自启动的行为，请先启用后再转换。");
+                    bool isRun = item.Kind == ItemKind.UserRun || item.Kind == ItemKind.MachineRun || item.Kind == ItemKind.MachineRun32;
+                    bool isFolder = item.Kind == ItemKind.UserStartupFolder || item.Kind == ItemKind.CommonStartupFolder;
+                    if (!isRun && !isFolder) return OpResult.Fail("仅注册表 Run 项与启动文件夹快捷方式可转换为任务管理器隐藏；计划任务与服务本身不会出现在任务管理器的启动页中。");
+                    if (string.IsNullOrEmpty(item.Executable)) return OpResult.Fail("无法解析目标程序，不能转换为任务管理器隐藏。");
+
+                    AppPaths.EnsureDirs();
+                    ItemBackup b = BackupManager.Capture(item, "任务管理器隐藏前备份");
+
+                    // 1) create the logon task that keeps the program autostarting
+                    string baseName = NameUtil.SanitizeFileName(item.Name);
+                    if (baseName.Length == 0) baseName = "HiddenStartup";
+                    if (baseName.Length > 60) baseName = baseName.Substring(0, 60);
+                    string taskPath = "\\DesktopUPsetting\\Hidden\\" + baseName;
+                    int suffix = 2;
+                    while (TaskManager.Exists(taskPath))
+                    {
+                        taskPath = "\\DesktopUPsetting\\Hidden\\" + baseName + "-" + suffix;
+                        suffix++;
+                    }
+                    string workDir = isFolder ? (item.WorkingDirectory ?? "") : "";
+                    TaskSpec ts = new TaskSpec();
+                    ts.Name = baseName;
+                    ts.Executable = item.Executable;
+                    ts.Arguments = item.Arguments ?? "";
+                    ts.WorkingDirectory = workDir;
+                    ts.Description = "DesktopUPsetting 任务管理器隐藏项（原 " + Labels.Kind(item.Kind) + "：" + item.Name + "）";
+                    ts.Mode = 0; // current user, logon trigger, normal token
+                    ts.DelaySeconds = 0;
+                    string xml = TaskManager.BuildXml(ts);
+                    TaskManager.Register(taskPath, xml, false);
+
+                    // 2) remove the original startup entry (roll the task back if this fails)
+                    try
+                    {
+                        RemoveEntry(item);
+                    }
+                    catch (Exception exRemove)
+                    {
+                        try { TaskManager.Delete(taskPath); } catch { }
+                        throw new Exception("移除原启动入口失败，已回滚：" + exRemove.Message);
+                    }
+
+                    // 3) remember the mapping for display, restore and undo
+                    StealthRecord sr = new StealthRecord();
+                    sr.BackupId = b.BackupId;
+                    sr.TaskPath = taskPath;
+                    sr.ItemId = item.Id;
+                    sr.Name = item.Name;
+                    sr.Kind = ((int)item.Kind).ToString();
+                    sr.Location = item.Location;
+                    sr.CommandLine = item.CommandLine ?? "";
+                    sr.CreatedAt = Now();
+                    List<StealthRecord> stealth = LoadStealth();
+                    stealth.Add(sr);
+                    SaveStealthList(stealth);
+
+                    string detail = "已转换为登录计划任务 " + taskPath + "：登录后仍会自动启动，但不再显示在任务管理器 / 设置启动应用列表中；原始入口已备份";
+                    LedgerRecord r = Rec("任务管理器隐藏", item, b.BackupId, detail, true);
+                    AppendLedger(r);
+                    Logger.Info("STEALTH | " + item.Kind + " | " + item.Name + " | " + taskPath);
+                    return OpResult.Ok("已将「" + item.Name + "」转换为任务管理器隐藏：仍会随登录自动启动，但不会出现在任务管理器的启动页中。选中带「任务管理器隐藏」标记的项后点击「取消任务管理器隐藏」即可恢复。");
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error("STEALTH failed: " + ex);
+                    return OpResult.Fail("转换失败：" + ex.Message);
+                }
+            }
+        }
+
+        /// <summary>Restores a Task Manager hidden item: removes the hidden logon task and writes the original startup entry back.</summary>
+        public static OpResult RestoreFromStealth(StartupItem stealthItem)
+        {
+            lock (Sync)
+            {
+                try
+                {
+                    if (stealthItem == null || !stealthItem.TaskManagerHidden) return OpResult.Fail("未选择任务管理器隐藏项");
+                    List<StealthRecord> stealth = LoadStealth();
+                    StealthRecord rec = null;
+                    foreach (StealthRecord s in stealth)
+                    {
+                        if (s.TaskPath == stealthItem.StealthTaskPath && s.BackupId == stealthItem.BackupId) { rec = s; break; }
+                    }
+                    if (rec == null) return OpResult.Fail("找不到对应的任务管理器隐藏记录（可能已恢复）");
+                    ItemBackup b = BackupManager.Load(rec.BackupId);
+                    if (b == null) return OpResult.Fail("备份数据缺失，无法恢复：" + rec.BackupId);
+
+                    if (TaskManager.Exists(rec.TaskPath)) TaskManager.Delete(rec.TaskPath);
+                    string msg;
+                    try
+                    {
+                        RestoreBackup(b, out msg);
+                    }
+                    catch (Exception exRestore)
+                    {
+                        // keep the stealth task alive so the user does not lose the item
+                        if (!TaskManager.Exists(rec.TaskPath))
+                        {
+                            try
+                            {
+                                string cexe, cargs;
+                                CommandLineUtil.Split(rec.CommandLine ?? "", out cexe, out cargs);
+                                TaskSpec ts = new TaskSpec();
+                                ts.Name = rec.Name;
+                                ts.Executable = CommandLineUtil.NormalizeExePath(cexe);
+                                ts.Arguments = cargs;
+                                ts.WorkingDirectory = rec.Kind == ((int)ItemKind.UserStartupFolder).ToString() || rec.Kind == ((int)ItemKind.CommonStartupFolder).ToString() ? (b.WorkingDirectory ?? "") : "";
+                                ts.Description = "DesktopUPsetting 任务管理器隐藏项：" + rec.Name;
+                                ts.Mode = 0;
+                                TaskManager.Register(rec.TaskPath, TaskManager.BuildXml(ts), false);
+                            }
+                            catch { }
+                        }
+                        throw new Exception("恢复原启动入口失败：" + exRestore.Message);
+                    }
+                    stealth.Remove(rec);
+                    SaveStealthList(stealth);
+
+                    StartupItem stub = new StartupItem();
+                    stub.Id = b.ItemId;
+                    stub.Name = b.Name;
+                    stub.Kind = (ItemKind)int.Parse(b.Kind);
+                    LedgerRecord r = Rec("取消任务管理器隐藏", stub, "", "已恢复原启动入口：" + msg + "；重新出现在任务管理器启动页中", false);
+                    AppendLedger(r);
+                    Logger.Info("UNSTEALTH | " + rec.Name + " | " + rec.TaskPath + " -> " + rec.Location);
+                    return OpResult.Ok("已取消任务管理器隐藏「" + rec.Name + "」：原启动项已恢复，重新在任务管理器启动页中可见。");
+                }
+                catch (Exception ex)
+                {
+                    Logger.Error("UNSTEALTH failed: " + ex);
+                    return OpResult.Fail("取消任务管理器隐藏失败：" + ex.Message);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Called by the uninstaller (--uninstall-restore): writes every converted item back to its original
+        /// startup entry and removes the helper logon tasks, so nothing is left behind and no backup is orphaned.
+        /// </summary>
+        public static string RestoreAllStealthForUninstall()
+        {
+            lock (Sync)
+            {
+                List<StealthRecord> stealth = LoadStealth();
+                if (stealth.Count == 0) return "restored=0 failed=0 (nothing to restore)";
+                int restored = 0, failed = 0;
+                List<StealthRecord> remaining = new List<StealthRecord>();
+                foreach (StealthRecord sr in stealth)
+                {
+                    try
+                    {
+                        ItemBackup b = BackupManager.Load(sr.BackupId);
+                        if (b == null) throw new Exception("备份数据缺失：" + sr.BackupId);
+                        string msg;
+                        RestoreBackup(b, out msg);
+                        if (TaskManager.Exists(sr.TaskPath)) TaskManager.Delete(sr.TaskPath);
+                        restored++;
+                        Logger.Info("UNINSTALL-RESTORE | " + sr.Name + " | " + msg);
+                    }
+                    catch (Exception ex)
+                    {
+                        failed++;
+                        remaining.Add(sr);
+                        Logger.Error("UNINSTALL-RESTORE failed | " + sr.Name + " | " + ex.Message);
+                    }
+                }
+                SaveStealthList(remaining);
+                return "restored=" + restored + " failed=" + failed;
+            }
+        }
+
         // ------------------------------------------------------------------ disable / enable
         public static OpResult Disable(StartupItem item)
         {
@@ -412,6 +673,7 @@ namespace DesktopUPsetting.Core
             {
                 try
                 {
+                    if (item != null && item.TaskManagerHidden) return OpResult.Fail("该项处于任务管理器隐藏状态，请先点击「取消任务管理器隐藏」恢复后再操作。");
                     if (item.Kind == ItemKind.UserStartupFolder || item.Kind == ItemKind.CommonStartupFolder)
                         return OpResult.Fail("\u542F\u52A8\u6587\u4EF6\u5939\u9879\u4E0D\u652F\u6301\u539F\u751F\u7981\u7528\uFF0C\u8BF7\u4F7F\u7528\u300C\u9690\u85CF\u300D");
                     AppPaths.EnsureDirs();
@@ -455,6 +717,7 @@ namespace DesktopUPsetting.Core
             {
                 try
                 {
+                    if (item != null && item.TaskManagerHidden) return OpResult.Fail("该项处于任务管理器隐藏状态，请先点击「取消任务管理器隐藏」恢复后再操作。");
                     if (item.Kind == ItemKind.UserStartupFolder || item.Kind == ItemKind.CommonStartupFolder)
                         return OpResult.Fail("\u542F\u52A8\u6587\u4EF6\u5939\u9879\u4E0D\u652F\u6301\u539F\u751F\u542F\u7528\uFF0C\u8BF7\u4F7F\u7528\u300C\u9690\u85CF/\u6062\u590D\u300D");
                     AppPaths.EnsureDirs();
@@ -498,6 +761,7 @@ namespace DesktopUPsetting.Core
             {
                 try
                 {
+                    if (item != null && item.TaskManagerHidden) return OpResult.Fail("该项处于任务管理器隐藏状态，请先点击「取消任务管理器隐藏」恢复后再操作。");
                     AppPaths.EnsureDirs();
                     ItemBackup b = BackupManager.Capture(item, "\u5220\u9664\u524D\u5907\u4EFD");
                     string detail = DeleteEntry(item);
@@ -680,6 +944,7 @@ namespace DesktopUPsetting.Core
             {
                 try
                 {
+                    if (item != null && item.TaskManagerHidden) return OpResult.Fail("该项处于任务管理器隐藏状态，请先点击「取消任务管理器隐藏」恢复后再操作。");
                     string exe = (spec.Executable ?? "").Trim().Trim('"');
                     if (exe.Length == 0) return OpResult.Fail("\u8BF7\u586B\u5199\u76EE\u6807\u7A0B\u5E8F");
                     string args = (spec.Arguments ?? "").Trim();
@@ -810,6 +1075,19 @@ namespace DesktopUPsetting.Core
                     if (rec.Action == "\u6DFB\u52A0")
                     {
                         detail = UndoAdd(rec.ItemId);
+                    }
+                    else if (rec.Action == "任务管理器隐藏")
+                    {
+                        ItemBackup sb = BackupManager.Load(rec.BackupId);
+                        if (sb == null) return OpResult.Fail("备份数据缺失，无法撤销");
+                        List<StealthRecord> stealth = LoadStealth();
+                        StealthRecord sr = null;
+                        foreach (StealthRecord s in stealth) if (s.BackupId == rec.BackupId) { sr = s; break; }
+                        if (sr != null && TaskManager.Exists(sr.TaskPath)) TaskManager.Delete(sr.TaskPath);
+                        string smsg;
+                        RestoreBackup(sb, out smsg);
+                        if (sr != null) { stealth.Remove(sr); SaveStealthList(stealth); }
+                        detail = "已取消任务管理器隐藏并恢复原启动项：" + smsg;
                     }
                     else
                     {

@@ -283,6 +283,8 @@ namespace DesktopUPsetting.UI
             if (action == "启用") return Theme.Ok;
             if (action == "编辑") return Theme.Accent2;
             if (action == "恢复隐藏项") return Theme.Accent2;
+            if (action == "任务管理器隐藏") return Theme.Accent2;
+            if (action == "取消任务管理器隐藏") return Theme.Ok;
             return Theme.Sub;
         }
 

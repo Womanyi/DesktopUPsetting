@@ -318,6 +318,7 @@ namespace DesktopUPsetting.UI
         public static Color StateColor(StartupItem it)
         {
             if (it.Hidden) return Theme.Hidden;
+            if (it.TaskManagerHidden) return Theme.Accent2;
             return it.Enabled ? Theme.Ok : Theme.Warn;
         }
 

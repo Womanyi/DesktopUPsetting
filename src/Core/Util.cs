@@ -14,7 +14,7 @@ namespace DesktopUPsetting.Core
         public const string AppName = "DesktopUPsetting";
         public const string AppTitle = "DesktopUPsetting \u00B7 \u661F\u542F";
         public const string AppNameZh = "\u661F\u542F \u00B7 \u5F00\u673A\u81EA\u542F\u52A8\u7BA1\u5BB6";
-        public const string Version = "1.0.0";
+        public const string Version = "1.1.0";
         public const string Author = "ManYi\uFF08LuLu\uFF09";
         public const string AuthorShort = "LuLu";
         public const string Email = "womanyi2023@outlook.com";
@@ -56,6 +56,7 @@ namespace DesktopUPsetting.Core
         public static string BackupsDir { get { return Path.Combine(DataDir, "backups"); } }
         public static string LogsDir { get { return Path.Combine(DataDir, "logs"); } }
         public static string HiddenFile { get { return Path.Combine(DataDir, "hidden.json"); } }
+        public static string StealthFile { get { return Path.Combine(DataDir, "stealth.json"); } }
         public static string LedgerFile { get { return Path.Combine(DataDir, "ledger.jsonl"); } }
         public static string SettingsFile { get { return Path.Combine(DataDir, "settings.json"); } }
 

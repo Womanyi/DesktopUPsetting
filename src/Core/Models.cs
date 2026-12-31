@@ -34,6 +34,8 @@ namespace DesktopUPsetting.Core
         public bool FileExists = false;
         public bool IsSystem = false;
         public bool Hidden = false;
+        public bool TaskManagerHidden = false;
+        public string StealthTaskPath = "";
         public bool Enabled = true;
         public string StateDetail = "";
         public string ScheduleInfo = "";
@@ -60,6 +62,7 @@ namespace DesktopUPsetting.Core
             get
             {
                 if (this.Hidden) return "\u5DF2\u9690\u85CF";
+                if (this.TaskManagerHidden) return "\u4EFB\u52A1\u7BA1\u7406\u5668\u9690\u85CF";
                 return this.Enabled ? "\u5DF2\u542F\u7528" : "\u5DF2\u7981\u7528";
             }
         }
@@ -102,6 +105,20 @@ namespace DesktopUPsetting.Core
         public string Location = "";
         public string HiddenAt = "";
         public string Note = "";
+    }
+
+    /// <summary>A registered startup item converted to a logon scheduled task so it keeps autostarting
+    /// but no longer appears in Task Manager / Settings startup lists.</summary>
+    public class StealthRecord
+    {
+        public string BackupId = "";
+        public string TaskPath = "";
+        public string ItemId = "";
+        public string Name = "";
+        public string Kind = "";
+        public string Location = "";
+        public string CommandLine = "";
+        public string CreatedAt = "";
     }
 
     public class AppSettings
