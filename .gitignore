@@ -1,0 +1,11 @@
+# build caches / intermediates
+tests/bin/
+build/stage/
+build/tools/
+# local build outputs (published through GitHub Releases)
+dist/
+# IDE
+*.user
+*.suo
+.vs/
+build/last-build.log
